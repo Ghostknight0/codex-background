@@ -31,3 +31,6 @@ config.json
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# 安装时从本机 ChatGPT 提取的快捷方式图标。
+/ChatGPT.ico

@@ -23,7 +23,7 @@
 
 3. 双击桌面的「Codex Background」快捷方式启动
 
-安装时会从本机 ChatGPT 应用包提取多种尺寸的图标，保存到 `%LOCALAPPDATA%\CodexBackground\ChatGPT.ico`。应用升级后，快捷方式仍指向这个固定位置。重新安装时会刷新图标，提取失败时沿用已有图标，首次安装没有缓存时使用启动器图标。
+安装时会从本机 `ChatGPT.exe` 提取多种尺寸的带底色图标，方便在浅色和深色背景上辨认，保存为启动器同目录下的 `ChatGPT.ico`。应用升级后，快捷方式仍指向这个固定位置。重新安装时会刷新图标，提取失败时沿用已有图标，首次安装没有缓存时使用启动器图标。
 
 工具会自动选择最优启动方式（有 Codex++ 走 Codex++，没有则直接激活 Codex），用 `assets\` 里的示例图片视频做 `random` 模式混合随机，每 60 分钟换一个。
 
@@ -155,7 +155,7 @@ pwsh -ExecutionPolicy Bypass -File .\install-codex-background-shortcut.ps1 `
 | 出现双层背景图 | 在 Codex++ 设置里关闭背景图覆盖；或安装时加 `-SuppressCodexPlus` |
 | 视频背景几秒后才出现 | 正常现象：大视频需流式传输和初始化；旧背景会保留到新视频可播放 |
 | 视频空白不播放 | 多半格式问题（mkv/avi），转成 mp4 H.264；4K/超大视频加载更久，耐心等待 |
-| 卸载 | 删除快捷方式和仓库目录。若没有其他快捷方式使用该图标，也可删除 `%LOCALAPPDATA%\CodexBackground\ChatGPT.ico`。Codex 与 Codex++ 不受影响 |
+| 卸载 | 删除快捷方式和仓库目录（含自动生成的 `ChatGPT.ico`）。Codex 与 Codex++ 不受影响 |
 
 ---
 

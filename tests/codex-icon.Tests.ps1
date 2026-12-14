@@ -16,35 +16,20 @@ Describe '快捷方式图标' {
     It '应用包失效时保留缓存，首次安装没有资源时返回空值' {
         $original = $env:LOCALAPPDATA
         try {
-            $env:LOCALAPPDATA = $TestDrive
+            $env:LOCALAPPDATA = Join-Path $TestDrive 'private-cache'
             Mock Get-AppxPackage { $null }
-            Find-CodexIcon | Should BeNullOrEmpty
+            Find-CodexIcon -LauncherDirectory $TestDrive | Should BeNullOrEmpty
 
-            # 模拟应用包内的两种尺寸，覆盖 ICO 的 256 像素特殊编码。
-            $assets = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'assets')
-            foreach ($size in 16, 256) {
-                $bitmap = [Drawing.Bitmap]::new($size, $size)
-                try {
-                    $path = Join-Path $assets.FullName "Square44x44Logo.targetsize-${size}_altform-unplated.png"
-                    $bitmap.Save($path, [Drawing.Imaging.ImageFormat]::Png)
-                } finally { $bitmap.Dispose() }
-            }
-            Mock Get-AppxPackage { [pscustomobject]@{ InstallLocation = $env:LOCALAPPDATA } }
-            $icon = Find-CodexIcon
-            $icon | Should Be (Join-Path $TestDrive 'CodexBackground\ChatGPT.ico')
-            $bytes = [IO.File]::ReadAllBytes($icon)
-            $bytes[4] | Should Be 2
-            $bytes[6] | Should Be 16
-            $bytes[22] | Should Be 0
-
-            # 资源损坏或安装包暂不可用时，旧文件应保持完整。
+            # 用固定字节模拟旧缓存，验证主程序缺失时不会覆盖原文件。
+            $icon = Join-Path $TestDrive 'ChatGPT.ico'
+            [IO.File]::WriteAllBytes($icon, [byte[]]@(1, 2, 3))
             $hash = (Get-FileHash $icon).Hash
-            [IO.File]::WriteAllBytes($path, [byte[]]@(0))
+            Mock Get-AppxPackage { [pscustomobject]@{ InstallLocation = $env:LOCALAPPDATA } }
             Mock Write-Warning {}
-            Find-CodexIcon | Should Be $icon
+            Find-CodexIcon -LauncherDirectory $TestDrive | Should Be $icon
             (Get-FileHash $icon).Hash | Should Be $hash
             Mock Get-AppxPackage { $null }
-            Find-CodexIcon | Should Be $icon
+            Find-CodexIcon -LauncherDirectory $TestDrive | Should Be $icon
         } finally { $env:LOCALAPPDATA = $original }
     }
 
@@ -52,11 +37,11 @@ Describe '快捷方式图标' {
         # 在独立目录运行完整安装脚本，防止覆盖项目的 config.json 和桌面入口。
         $original = $env:LOCALAPPDATA
         try {
-            $env:LOCALAPPDATA = $TestDrive
+            $env:LOCALAPPDATA = Join-Path $TestDrive 'private-cache'
             $copy = Join-Path $TestDrive 'install.ps1'
             Copy-Item -LiteralPath $installer -Destination $copy
             $link = Join-Path $TestDrive 'Background.lnk'
-            $icon = Join-Path $TestDrive 'CodexBackground\ChatGPT.ico'
+            $icon = Join-Path $TestDrive 'ChatGPT.ico'
             $shell = New-Object -ComObject WScript.Shell
             foreach ($run in 1, 2) {
                 & pwsh.exe -NoProfile -File $copy -ShortcutPath $link -MediaDirectory $TestDrive `
@@ -66,6 +51,25 @@ Describe '快捷方式图标' {
                 $shell.CreateShortcut($link).IconLocation | Should Be "$icon,0"
                 $bytes = [IO.File]::ReadAllBytes($icon)
                 [BitConverter]::ToUInt16($bytes, 4) | Should BeGreaterThan 1
+                # 检查可见像素，避免只校验路径却漏掉白底上完全隐形的图案。
+                $sample = [Drawing.Icon]::new($icon, 32, 32)
+                $bitmap = $sample.ToBitmap()
+                try {
+                    $dark = $light = 0
+                    for ($y = 0; $y -lt 32; $y++) {
+                        for ($x = 0; $x -lt 32; $x++) {
+                            $pixel = $bitmap.GetPixel($x, $y)
+                            if ($pixel.A -lt 128) { continue }
+                            if ($pixel.GetBrightness() -lt 0.55) { $dark++ }
+                            if ($pixel.GetBrightness() -gt 0.8) { $light++ }
+                        }
+                    }
+                    $dark | Should BeGreaterThan 30
+                    $light | Should BeGreaterThan 30
+                } finally {
+                    $bitmap.Dispose()
+                    $sample.Dispose()
+                }
                 if ($run -eq 1) { $hash = (Get-FileHash $icon).Hash }
                 (Get-FileHash $icon).Hash | Should Be $hash
             }
