@@ -128,31 +128,73 @@ function Find-CodexPlusLauncher {
     return $null
 }
 
-function Find-CodexIcon {
-    # 从安装清单读取主程序，避免新版无图标的 Codex.exe 兼容入口造成图标空白。
-    try {
-        $pkg = Get-AppxPackage -Name "OpenAI.Codex" -ErrorAction Stop | Select-Object -First 1
-        if ($pkg -and $pkg.InstallLocation) {
-            $manifest = Get-AppxPackageManifest -Package $pkg -ErrorAction Stop
-            $application = $manifest.Package.Applications.Application |
-                Where-Object { $_.Id -eq 'App' } | Select-Object -First 1
-            if ($application.Executable) {
-                $icon = Join-Path $pkg.InstallLocation $application.Executable
-                if (Test-Path -LiteralPath $icon -PathType Leaf) {
-                    return $icon
+# 将应用包内不同尺寸的 PNG 原样写入 ICO，保留图标透明度。
+function Save-CodexIcon {
+    param([string]$Assets, [string]$Destination)
+
+    # 只选无底色的标准图标，避免同一尺寸混入浅色主题版本。
+    $frames = @(Get-ChildItem -LiteralPath $Assets -File -Filter 'Square44x44Logo.targetsize-*_altform-unplated.png' |
+        ForEach-Object {
+            if ($_.Name -match 'targetsize-(\d+)_') {
+                $size = [int]$Matches[1]
+                if ($size -ge 1 -and $size -le 256) {
+                    $bytes = [IO.File]::ReadAllBytes($_.FullName)
+                    # 校验图片可以解码，避免损坏的资源替换旧缓存。
+                    $stream = [IO.MemoryStream]::new($bytes)
+                    try {
+                        $image = [Drawing.Image]::FromStream($stream, $false, $true)
+                        try {
+                            if ($image.Width -eq $size -and $image.Height -eq $size) {
+                                [pscustomobject]@{ Size = $size; Bytes = $bytes }
+                            }
+                        } finally { $image.Dispose() }
+                    } finally { $stream.Dispose() }
                 }
             }
+        } | Sort-Object Size)
+    if (!$frames.Count) { throw '应用包中没有可用的快捷方式图标' }
+
+    # ICO 文件头占 6 字节，每张图片的索引占 16 字节，后面依次存放图片。
+    $buffer = [IO.MemoryStream]::new()
+    $writer = [IO.BinaryWriter]::new($buffer)
+    try {
+        $writer.Write([uint16]0)
+        $writer.Write([uint16]1)
+        $writer.Write([uint16]$frames.Count)
+        $offset = 6 + 16 * $frames.Count
+        foreach ($frame in $frames) {
+            # ICO 用 0 表示 256 像素，随后两字节为调色板数量和保留位。
+            $side = [byte]($frame.Size % 256)
+            $writer.Write([byte[]]@($side, $side, 0, 0))
+            $writer.Write([uint16]1)
+            $writer.Write([uint16]32)
+            $writer.Write([int]$frame.Bytes.Length)
+            $writer.Write([int]$offset)
+            $offset += $frame.Bytes.Length
         }
-    } catch {}
+        foreach ($frame in $frames) { $writer.Write($frame.Bytes) }
+        # 写完再替换，避免安装中断时留下半个图标。
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Destination))
+        $temp = "$Destination.$([guid]::NewGuid()).tmp"
+        try {
+            [IO.File]::WriteAllBytes($temp, $buffer.ToArray())
+            [IO.File]::Move($temp, $Destination, $true)
+        } finally { [IO.File]::Delete($temp) }
+    } finally { $writer.Dispose() }
+}
 
-    # 兜底：常见 WindowsApps 路径（版本号会变，用通配扫描）。
-    # 优先选择新版主程序，同时保留旧版安装的兼容路径。
-    foreach ($executable in @('ChatGPT.exe', 'Codex.exe')) {
-        $wildcard = Join-Path $env:ProgramFiles "WindowsApps\OpenAI.Codex_*\app\$executable"
-        $found = Get-ChildItem -Path $wildcard -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($found) { return $found.FullName }
+function Find-CodexIcon {
+    # 仅在安装时刷新，快捷方式始终使用不含应用版本号的路径。
+    $icon = Join-Path $env:LOCALAPPDATA 'CodexBackground\ChatGPT.ico'
+    try {
+        $pkg = Get-AppxPackage -Name OpenAI.Codex -ErrorAction Stop | Select-Object -First 1
+        if ($pkg.InstallLocation) {
+            Save-CodexIcon -Assets (Join-Path $pkg.InstallLocation 'assets') -Destination $icon
+        }
+    } catch {
+        Write-Warning "无法更新 ChatGPT 图标，将沿用已有图标或启动器图标。$($_.Exception.Message)"
     }
-
+    if (Test-Path -LiteralPath $icon -PathType Leaf) { return $icon }
     return $null
 }
 
